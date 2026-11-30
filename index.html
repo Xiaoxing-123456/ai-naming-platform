@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AI 起名平台</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: linear-gradient(135deg, #eef2ff 0%, #f8fafc 55%, #ecfeff 100%);
+    color: #1e293b;
+    display: flex; justify-content: center; align-items: flex-start;
+    padding: 40px 16px;
+  }
+  .card {
+    width: 100%; max-width: 720px;
+    background: #fff; border-radius: 18px;
+    box-shadow: 0 18px 50px rgba(30, 64, 175, 0.12);
+    padding: 32px 32px 28px;
+  }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: 1px; }
+  .sub { color: #64748b; font-size: 14px; margin-bottom: 24px; }
+  label { display: block; font-size: 14px; font-weight: 600; color: #334155; margin: 18px 0 8px; }
+  textarea {
+    width: 100%; min-height: 84px; resize: vertical;
+    border: 1px solid #cbd5e1; border-radius: 12px;
+    padding: 12px 14px; font-size: 15px; font-family: inherit; line-height: 1.6;
+    outline: none; transition: border-color .2s, box-shadow .2s;
+  }
+  textarea:focus, select:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,.15); }
+  select {
+    width: 100%; padding: 11px 14px; border: 1px solid #cbd5e1;
+    border-radius: 12px; font-size: 15px; background: #fff; outline: none; cursor: pointer;
+  }
+  button {
+    width: 100%; margin-top: 22px; padding: 14px;
+    border: none; border-radius: 12px; cursor: pointer;
+    font-size: 16px; font-weight: 600; color: #fff;
+    background: linear-gradient(135deg, #4f46e5, #06b6d4);
+    transition: transform .1s, opacity .2s;
+  }
+  button:hover { opacity: .92; }
+  button:active { transform: scale(.99); }
+  button:disabled { opacity: .6; cursor: not-allowed; }
+  .result {
+    margin-top: 24px; padding: 20px;
+    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px;
+    min-height: 90px; white-space: pre-wrap; line-height: 1.75; font-size: 15px;
+    display: none;
+  }
+  .result.active { display: block; }
+  .status { margin-top: 10px; font-size: 13px; color: #64748b; min-height: 18px; }
+  .status.err { color: #dc2626; }
+  .cursor {
+    display: inline-block; width: 2px; height: 1em; background: #4f46e5;
+    margin-left: 2px; vertical-align: text-bottom; animation: blink 1s steps(2) infinite;
+  }
+  @keyframes blink { 0%,50% { opacity: 1; } 50.01%,100% { opacity: 0; } }
+  .hint { margin-top: 14px; font-size: 12.5px; color: #94a3b8; line-height: 1.6; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>AI 起名平台</h1>
+    <div class="sub">输入起名需求，选择模型，实时生成 3 组名字与寓意</div>
+
+    <label for="req">起名需求</label>
+    <textarea id="req" placeholder="例如：男孩、国风、简约，寓意大气有格局"></textarea>
+
+    <label for="model">选择模型</label>
+    <select id="model">
+      <option value="doubao">豆包（火山方舟）</option>
+      <option value="deepseek">DeepSeek</option>
+      <option value="qwen">通义千问</option>
+      <option value="kimi">Kimi</option>
+    </select>
+
+    <button id="btn">生成名字</button>
+
+    <div id="status" class="status"></div>
+    <div id="result" class="result"></div>
+    <div class="hint">提示：结果边生成边显示（流式输出）；生成完成后会保存到 Supabase 历史记录。</div>
+  </div>
+
+<script>
+  const btn = document.getElementById('btn');
+  const reqEl = document.getElementById('req');
+  const modelEl = document.getElementById('model');
+  const resultEl = document.getElementById('result');
+  const statusEl = document.getElementById('status');
+
+  function setStatus(text, isErr) {
+    statusEl.textContent = text || '';
+    statusEl.className = 'status' + (isErr ? ' err' : '');
+  }
+
+  async function generate() {
+    const requirement = reqEl.value.trim();
+    if (!requirement) {
+      setStatus('请先输入起名需求', true);
+      return;
+    }
+
+    btn.disabled = true;
+    resultEl.className = 'result active';
+    resultEl.innerHTML = '<span class="cursor"></span>';
+    setStatus('正在生成…');
+
+    try {
+      const resp = await fetch('/api/name', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requirement, model: modelEl.value }),
+      });
+
+      // 非 200 且不是流（如参数错误）时，按 JSON 处理
+      if (!resp.ok) {
+        const data = await resp.json().catch(() => ({ error: '请求失败' }));
+        setStatus(data.error || '请求失败', true);
+        resultEl.className = 'result';
+        return;
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let text = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+
+        for (const part of parts) {
+          const line = part.trim();
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload) continue;
+
+          let obj;
+          try { obj = JSON.parse(payload); } catch { continue; }
+
+          if (obj.error) {
+            setStatus(obj.error, true);
+            continue;
+          }
+          if (obj.warn) setStatus(obj.warn, true);
+          if (obj.delta) {
+            text += obj.delta;
+            resultEl.textContent = text;
+            resultEl.appendChild(Object.assign(document.createElement('span'), { className: 'cursor' }));
+          }
+          if (obj.done) {
+            setStatus(obj.saved ? '生成完成，已保存历史记录' : '生成完成');
+          }
+        }
+      }
+
+      resultEl.innerHTML = text ? escapeHtml(text) : '<span style="color:#94a3b8">（无输出）</span>';
+      if (!statusEl.textContent) setStatus('生成完成');
+    } catch (e) {
+      setStatus('请求出错：' + e.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  btn.addEventListener('click', generate);
+  reqEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) generate();
+  });
+</script>
+</body>
+</html>
